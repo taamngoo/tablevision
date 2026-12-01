@@ -1,0 +1,613 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TableVision AI – Video Demo 4 Bước & Ghi Hình Dự Phòng</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0B1330;color:#E8EEFB;font-family:Inter,"Segoe UI",Arial,sans-serif;padding:16px}
+.wrap{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.bar h1{margin:0;font-size:18px}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn{font:inherit;font-size:13px;font-weight:600;padding:8px 14px;border-radius:10px;border:1.5px solid #5B7CFA;background:#172242;color:#E8EEFB;cursor:pointer;text-decoration:none}
+.btn.p{background:#2563EB;border-color:#2563EB;color:#fff}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+canvas{width:100%;height:auto;border-radius:14px;border:2px solid #2C3A63;background:#0F172A;display:block}
+.note{font-size:13px;color:#A9B6D6}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <h1>TableVision AI · Demo 4 Bước (Video mẫu S01–S09, không phải camera trực tiếp)</h1>
+    <div class="ctl">
+      <button id="playBtn" class="btn p">Phát từ đầu (52s)</button>
+      <button id="step1" class="btn">1. Chọn video</button>
+      <button id="step2" class="btn">2. AI YOLO M3</button>
+      <button id="step3" class="btn">3. Logic M4</button>
+      <button id="step4" class="btn">4. Dashboard M5</button>
+      <button id="recBtn" class="btn">Ghi &amp; tải video dự phòng (.webm)</button>
+      <a href="../index.html" class="btn">Mở Dashboard M5 thật</a>
+    </div>
+  </div>
+  <canvas id="cv" width="1280" height="720"></canvas>
+  <div id="status" class="note">Sẵn sàng. Dữ liệu hiển thị lấy trực tiếp từ <code>zones.json</code>, <code>S03-Khách ngồi vào bàn.json</code> (M3) và <code>data/state_history.csv</code> (M4).</div>
+</div>
+
+<script src="../m4_parser.js"></script>
+<script src="../data/state_history_offline.js"></script>
+<script src="s03_demo_data.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var TOTAL_SEC = 52.0;
+  var cv = document.getElementById('cv');
+  var ctx = cv.getContext('2d');
+  var statusEl = document.getElementById('status');
+
+  var demo = window.__DEMO_PIPELINE_DATA__;
+  var m4 = M4Parser.parseM4Content(window.__M4_OFFLINE_CSV__.content, window.__M4_OFFLINE_CSV__.sourceName);
+  var scS03 = m4.scenarios.find(function (s) { return s.id === 'S03'; });
+  var scS06 = m4.scenarios.find(function (s) { return s.id === 'S06'; });
+
+  var bgImg = new Image();
+  bgImg.src = demo.reference_frame_data_uri;
+
+  var COLORS = {
+    EMPTY: { fg: '#4ADE80', bg: '#12301F', vi: 'Trống' },
+    OCCUPIED: { fg: '#F87171', bg: '#3A1818', vi: 'Đang sử dụng' },
+    NEEDS_CHECK: { fg: '#FBBF24', bg: '#3B2A0F', vi: 'Cần kiểm tra' }
+  };
+
+  function roundRect(x, y, w, h, r, fill, stroke, lw) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2; ctx.stroke(); }
+  }
+
+  function pointInPoly(px, py, poly) {
+    var inside = false;
+    for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      var xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+      var intersect = ((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi + 1e-9) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  function drawHeader(stepNum, stepTitle, tGlobal) {
+    ctx.fillStyle = '#0B1330';
+    ctx.fillRect(0, 0, 1280, 720);
+
+    // Top bar
+    var grad = ctx.createLinearGradient(0, 0, 1280, 0);
+    grad.addColorStop(0, '#1B2A5C');
+    grad.addColorStop(1, '#2F4BA8');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 1280, 56);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 21px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('TableVision AI · Demo Quy Trình 4 Bước', 24, 35);
+
+    // Step stepper pills
+    var steps = ['1. Chọn video', '2. AI YOLO M3', '3. Logic M4', '4. Dashboard M5'];
+    var sx = 540;
+    steps.forEach(function (label, idx) {
+      var active = (idx + 1) === stepNum;
+      var done = (idx + 1) < stepNum;
+      roundRect(sx, 12, 168, 32, 16, active ? '#F59E0B' : (done ? '#15803D' : '#172242'), active ? '#FDE68A' : '#475569', 1.5);
+      ctx.fillStyle = active ? '#0B1330' : '#E8EEFB';
+      ctx.font = 'bold 13px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(label, sx + 14, 33);
+      sx += 178;
+    });
+
+    // Mandatory disclaimer ribbon on every frame
+    ctx.fillStyle = '#1E3A8A';
+    ctx.fillRect(0, 56, 1280, 32);
+    ctx.fillStyle = '#FEF08A';
+    ctx.font = 'bold 13.5px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('NGUỒN DEMO: Video mẫu do nhóm chuẩn bị (clip thử nghiệm S01–S09) · KHÔNG PHẢI camera trực tiếp hay dữ liệu triển khai nhà hàng.', 24, 77);
+
+    // Bottom progress bar
+    ctx.fillStyle = '#172242';
+    ctx.fillRect(0, 694, 1280, 26);
+    ctx.fillStyle = '#3B82F6';
+    ctx.fillRect(0, 694, Math.min(1280, (tGlobal / TOTAL_SEC) * 1280), 4);
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = '13px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('Bước ' + stepNum + '/4: ' + stepTitle, 24, 713);
+    ctx.fillText('Thời lượng: ' + tGlobal.toFixed(1) + 's / ' + TOTAL_SEC.toFixed(0) + 's', 1110, 713);
+  }
+
+  function drawCameraStage(vx, vy, vw, vh, detections, tableStates) {
+    roundRect(vx, vy, vw, vh, 12, '#020617', '#334155', 2);
+    if (bgImg.complete && bgImg.naturalWidth) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(vx + 2, vy + 2, vw - 4, vh - 4);
+      ctx.clip();
+      ctx.drawImage(bgImg, vx + 2, vy + 2, vw - 4, vh - 4);
+      ctx.restore();
+    }
+    var scaleX = (vw - 4) / demo.resolution.width;
+    var scaleY = (vh - 4) / demo.resolution.height;
+
+    // Draw T1-T4 polygons
+    Object.keys(demo.zones).forEach(function (tid) {
+      var poly = demo.zones[tid];
+      var st = tableStates ? tableStates[tid] : null;
+      var col = st ? COLORS[st].fg : '#38BDF8';
+      ctx.beginPath();
+      poly.forEach(function (pt, idx) {
+        var px = vx + 2 + pt[0] * scaleX;
+        var py = vy + 2 + pt[1] * scaleY;
+        if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.fillStyle = st ? (COLORS[st].fg + '28') : 'rgba(56,189,248,0.16)';
+      ctx.fill();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Label centroid
+      var cx = 0, cy = 0;
+      poly.forEach(function (pt) { cx += pt[0]; cy += pt[1]; });
+      cx = vx + 2 + (cx / poly.length) * scaleX;
+      cy = vy + 2 + (cy / poly.length) * scaleY;
+      var tag = st ? (tid + ' · ' + st) : tid;
+      ctx.font = 'bold 13px "Segoe UI", Arial, sans-serif';
+      var tw = ctx.measureText(tag).width + 16;
+      roundRect(cx - tw / 2, cy - 13, tw, 26, 8, '#0B1330DD', col, 1.5);
+      ctx.fillStyle = col;
+      ctx.fillText(tag, cx - tw / 2 + 8, cy + 5);
+    });
+
+    // Draw real M3 YOLO detections if provided
+    if (detections && detections.length) {
+      detections.forEach(function (d) {
+        var b = d.bbox;
+        var x1 = vx + 2 + b.x1 * scaleX;
+        var y1 = vy + 2 + b.y1 * scaleY;
+        var bw = (b.x2 - b.x1) * scaleX;
+        var bh = (b.y2 - b.y1) * scaleY;
+        var rcx = (b.x1 + b.x2) / 2, rcy = (b.y1 + b.y2) / 2;
+        var matched = null;
+        Object.keys(demo.zones).forEach(function (tid) {
+          if (!matched && pointInPoly(rcx, rcy, demo.zones[tid])) matched = tid;
+        });
+        var boxCol = matched ? '#FACC15' : '#94A3B8';
+        ctx.strokeStyle = boxCol;
+        ctx.lineWidth = 2.2;
+        ctx.strokeRect(x1, y1, bw, bh);
+
+        // Center point
+        var dcx = vx + 2 + rcx * scaleX, dcy = vy + 2 + rcy * scaleY;
+        ctx.fillStyle = '#EF4444';
+        ctx.beginPath();
+        ctx.arc(dcx, dcy, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        var lbl = 'person ' + d.confidence.toFixed(2) + (matched ? ' → ' + matched : '');
+        ctx.font = 'bold 11.5px "Segoe UI", Arial, sans-serif';
+        var lw = ctx.measureText(lbl).width + 10;
+        ctx.fillStyle = boxCol;
+        ctx.fillRect(x1, Math.max(vy + 4, y1 - 18), lw, 18);
+        ctx.fillStyle = '#0B1330';
+        ctx.fillText(lbl, x1 + 5, Math.max(vy + 17, y1 - 5));
+      });
+    }
+  }
+
+  function renderStep1(tLocal, tGlobal) {
+    drawHeader(1, 'Chọn video mẫu đầu vào & cấu hình vùng bàn T1–T4', tGlobal);
+    drawCameraStage(28, 108, 760, 424, null, null);
+
+    // Right panel: Video selection details
+    roundRect(810, 108, 442, 424, 14, '#172242', '#334155', 1.5);
+    ctx.fillStyle = '#93C5FD';
+    ctx.font = 'bold 16px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('BƯỚC 1 · CHỌN VIDEO MẪU (M2 → M3)', 832, 142);
+
+    var lines = [
+      ['Kịch bản chọn:', 'S03-Khách ngồi vào bàn.mp4'],
+      ['Độ phân giải:', '1920 × 1068 px (30.0 FPS)'],
+      ['Tổng khung hình:', demo.total_frames + ' frame (~55.4 giây)'],
+      ['Bản đồ vùng bàn:', 'outputs/real/zones.json (T1–T4)'],
+      ['Bộ thử nghiệm:', '9 kịch bản S01–S09 (1.648 dòng M4)'],
+      ['Nguyên tắc:', 'Không nhận diện khuôn mặt; chỉ xử lý'],
+      ['', 'khung bao người (person) + vùng bàn.']
+    ];
+    var y = 182;
+    lines.forEach(function (pair) {
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '13.5px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(pair[0], 832, y);
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = 'bold 13.5px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(pair[1], 966, y);
+      y += 34;
+    });
+
+    roundRect(832, 434, 398, 76, 10, '#12301F', '#4ADE80', 1.5);
+    ctx.fillStyle = '#4ADE80';
+    ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('VÌ SAO CHỌN CLIP S03 ĐỂ DEMO?', 848, 462);
+    ctx.fillStyle = '#E8EEFB';
+    ctx.font = '13px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('S03 thể hiện đủ cả 3 trạng thái chuẩn M4:', 848, 484);
+    ctx.fillText('EMPTY (T4), OCCUPIED (T1, T3), NEEDS_CHECK (T2).', 848, 502);
+
+    // Bottom strip
+    roundRect(28, 550, 1224, 126, 14, '#172242', '#334155', 1.5);
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = 'bold 15px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('Chuỗi dữ liệu thật đã kiểm thử trong dự án:', 48, 584);
+    ctx.font = '14px "Segoe UI", Arial, sans-serif';
+    ctx.fillStyle = '#93C5FD';
+    ctx.fillText('Video mẫu (S01–S09)   →   M3 YOLO_OpenCV (S03.json)   →   M4 Occupancy Logic (state_history.csv)   →   M5 Web Dashboard', 48, 616);
+    ctx.fillStyle = '#94A3B8';
+    ctx.fillText('Khung ảnh bên trên là reference_frame.png thật trích từ video mẫu nhóm quay, phủ đúng 4 đa giác T1–T4 của zones.json.', 48, 648);
+  }
+
+  function renderStep2(tLocal, tGlobal) {
+    drawHeader(2, 'AI phát hiện người thật từ M3 (yolov8n.pt · S03-Khách ngồi vào bàn.json)', tGlobal);
+    var prog = Math.min(1, tLocal / 14.0);
+    var idx = Math.min(demo.s03_frames.length - 1, Math.floor(prog * demo.s03_frames.length));
+    var f = demo.s03_frames[idx];
+
+    drawCameraStage(28, 108, 760, 424, f.detections, null);
+
+    // Right panel: Live M3 JSON telemetry
+    roundRect(810, 108, 442, 424, 14, '#172242', '#334155', 1.5);
+    ctx.fillStyle = '#FACC15';
+    ctx.font = 'bold 16px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('BƯỚC 2 · AI PHÁT HIỆN NGƯỜI (M3 YOLO)', 832, 142);
+
+    ctx.fillStyle = '#E8EEFB';
+    ctx.font = '14px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('Model: ' + demo.model.weights + ' (class: person, conf >= ' + demo.model.conf_threshold + ')', 832, 174);
+    ctx.fillText('Frame: #' + f.frame_id + '   ·   Timestamp: t = ' + f.timestamp.toFixed(1) + 's', 832, 202);
+    ctx.fillStyle = '#4ADE80';
+    ctx.font = 'bold 16px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('Số người phát hiện trong khung: ' + f.person_count, 832, 236);
+
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = 'bold 13px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('Danh sách bbox thật + ánh xạ tâm vào vùng T1–T4:', 832, 268);
+
+    var y = 294;
+    if (!f.detections.length) {
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '13.5px "Segoe UI", Arial, sans-serif';
+      ctx.fillText('Không có đối tượng person trong khung hình này.', 832, y);
+    } else {
+      f.detections.slice(0, 6).forEach(function (d, di) {
+        var b = d.bbox;
+        var rcx = (b.x1 + b.x2) / 2, rcy = (b.y1 + b.y2) / 2;
+        var matched = 'ngoài bàn';
+        Object.keys(demo.zones).forEach(function (tid) {
+          if (matched === 'ngoài bàn' && pointInPoly(rcx, rcy, demo.zones[tid])) matched = tid;
+        });
+        roundRect(832, y - 18, 398, 28, 6, '#0F172A', matched !== 'ngoài bàn' ? '#FACC15' : '#334155', 1);
+        ctx.fillStyle = '#E8EEFB';
+        ctx.font = '12.5px Consolas, monospace';
+        ctx.fillText('#' + (di + 1) + ' conf=' + d.confidence.toFixed(2) + ' center=(' + Math.round(rcx) + ',' + Math.round(rcy) + ') → ' + matched, 842, y);
+        y += 34;
+      });
+    }
+
+    roundRect(28, 550, 1224, 126, 14, '#172242', '#334155', 1.5);
+    ctx.fillStyle = '#FACC15';
+    ctx.font = 'bold 14.5px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('Ghi chú minh bạch kỹ thuật:', 48, 584);
+    ctx.fillStyle = '#E8EEFB';
+    ctx.font = '14px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('• Hộp vàng + chấm tâm đỏ được vẽ trực tiếp từ tọa độ pixel thật trong S03-Khách ngồi vào bàn.json (nền ảnh là khung tham chiếu S01).', 48, 614);
+    ctx.fillText('• Vì ảnh từng frame video .mp4 gốc không lưu trên GitHub, bản dự phòng này tái hiện trực tiếp tọa độ detection thật để tránh lag máy chiếu.', 48, 644);
+  }
+
+  function renderStep3(tLocal, tGlobal) {
+    drawHeader(3, 'Logic M4 suy luận trạng thái theo cửa sổ thời gian (state_history.csv)', tGlobal);
+    var prog = Math.min(1, tLocal / 12.0);
+    var tIdx = Math.min(scS03.timestamps.length - 1, Math.floor(prog * scS03.timestamps.length));
+    var snap = M4Parser.getSnapshotAt(scS03, scS03.timestamps[tIdx]);
+
+    var mapSt = {};
+    snap.tables.forEach(function (t) { mapSt[t.table_id] = t.state; });
+    var detIdx = Math.min(demo.s03_frames.length - 1, Math.round(snap.cutoff));
+    drawCameraStage(28, 108, 640, 360, demo.s03_frames[detIdx].detections, mapSt);
+
+    // Rules box below camera
+    roundRect(28, 486, 640, 190, 14, '#172242', '#334155', 1.5);
+    ctx.fillStyle = '#93C5FD';
+    ctx.font = 'bold 15px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('QUY TẮC CHỐNG NHẤP NHÁY M4 (occupancy_config.json)', 48, 518);
+    ctx.fillStyle = '#E8EEFB';
+    ctx.font = '13.5px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('• Cửa sổ trượt: 3.0s · Xác nhận OCCUPIED >= 3.0s (strong_ratio >= 0.70)', 48, 548);
+    ctx.fillText('• Xác nhận EMPTY >= 5.0s (any_person_ratio <= 0.20) → không mất trạng thái khi rời tạm', 48, 576);
+    ctx.fillText('• Ưu tiên NEEDS_CHECK khi dao động >= 4 lần đảo, confidence < 0.50 hoặc bị che khuất', 48, 604);
+    ctx.fillStyle = '#FBBF24';
+    ctx.fillText('→ Không ép kết luận sai khi tín hiệu không chắc chắn (ví dụ bàn T2 ở mép vùng S03).', 48, 636);
+
+    // Right panel: Live M4 states + transitions
+    roundRect(690, 108, 562, 568, 14, '#172242', '#334155', 1.5);
+    ctx.fillStyle = '#4ADE80';
+    ctx.font = 'bold 16px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('BƯỚC 3 · ĐẦU RA M4 S03 TẠI t = ' + M4Parser.formatTimestamp(snap.cutoff, true), 712, 142);
+
+    // 4 mini table cards
+    snap.tables.forEach(function (t, i) {
+      var col = COLORS[t.state];
+      var cx = 712 + (i % 2) * 265;
+      var cy = 162 + Math.floor(i / 2) * 96;
+      roundRect(cx, cy, 252, 84, 10, col.bg, col.fg, 2);
+      ctx.fillStyle = col.fg;
+      ctx.font = 'bold 18px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(t.table_id + ' · ' + t.state, cx + 12, cy + 28);
+      ctx.fillStyle = '#E8EEFB';
+      ctx.font = '12.5px "Segoe UI", Arial, sans-serif';
+      ctx.fillText('Lý do: ' + (t.reason || 'stable'), cx + 12, cy + 52);
+      ctx.fillStyle = '#CBD5E1';
+      ctx.fillText('t=' + M4Parser.formatTimestamp(t.timestamp, true) + ' · ratio=' + Math.round((t.strong_presence_ratio || 0) * 100) + '%', cx + 12, cy + 72);
+    });
+
+    ctx.fillStyle = '#93C5FD';
+    ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('Mốc chuyển trạng thái đã ghi nhận (' + snap.transitions.length + '/9):', 712, 384);
+
+    var ty = 412;
+    snap.transitions.slice(-8).reverse().forEach(function (tr) {
+      roundRect(712, ty - 18, 518, 28, 6, '#0F172A', '#2C3A63', 1);
+      ctx.fillStyle = '#93C5FD';
+      ctx.font = 'bold 12.5px Consolas, monospace';
+      ctx.fillText(M4Parser.formatTimestamp(tr.timestamp, true).padStart(7), 720, ty);
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillText(tr.table_id + '  ' + tr.from_state + ' → ' + tr.to_state, 796, ty);
+      ctx.fillStyle = '#94A3B8';
+      ctx.fillText('(' + tr.reason + ')', 1068, ty);
+      ty += 32;
+    });
+  }
+
+  function drawDashboardSnapshot(sc, subtitle, showCheckBox) {
+    var snap = M4Parser.getSnapshotAt(sc, sc.maxTimestamp);
+
+    // 4 KPI cards
+    var kpis = [
+      ['Tổng số bàn', String(snap.counts.total), 'T1–T4 · Người: — (chưa có trong file M4)', '#60A5FA'],
+      ['EMPTY · Trống', String(snap.counts.EMPTY), snap.tables.filter(function (t) { return t.state === 'EMPTY'; }).map(function (t) { return t.table_id; }).join(', ') || '—', '#4ADE80'],
+      ['OCCUPIED · Đang sử dụng', String(snap.counts.OCCUPIED), snap.tables.filter(function (t) { return t.state === 'OCCUPIED'; }).map(function (t) { return t.table_id; }).join(', ') || '—', '#F87171'],
+      ['NEEDS_CHECK · Cần kiểm tra', String(snap.counts.NEEDS_CHECK), snap.tables.filter(function (t) { return t.state === 'NEEDS_CHECK'; }).map(function (t) { return t.table_id; }).join(', ') || '—', '#FBBF24']
+    ];
+    kpis.forEach(function (k, i) {
+      var kx = 28 + i * 310;
+      roundRect(kx, 106, 296, 98, 12, '#172242', '#334155', 1.5);
+      ctx.fillStyle = k[3];
+      ctx.fillRect(kx, 106, 296, 5);
+      ctx.fillStyle = '#A9B6D6';
+      ctx.font = '13px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(k[0], kx + 14, 130);
+      ctx.fillStyle = k[3];
+      ctx.font = 'bold 34px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(k[1], kx + 14, 168);
+      ctx.fillStyle = '#CBD5E1';
+      ctx.font = '11.5px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(k[2], kx + 14, 192);
+    });
+
+    // Left: 4 table cards
+    roundRect(28, 218, 634, 296, 14, '#172242', '#334155', 1.5);
+    ctx.fillStyle = '#E8EEFB';
+    ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('TRẠNG THÁI TỪNG BÀN T1–T4 · ' + sc.id + ' (' + sc.video_name + ')', 46, 246);
+
+    snap.tables.forEach(function (t, i) {
+      var col = COLORS[t.state];
+      var cx = 46 + (i % 2) * 304;
+      var cy = 262 + Math.floor(i / 2) * 120;
+      roundRect(cx, cy, 292, 108, 12, col.bg, col.fg, 2);
+      ctx.fillStyle = col.fg;
+      ctx.font = 'bold 15.5px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(t.table_id + ' · ' + t.state + ' · ' + col.vi, cx + 12, cy + 28);
+      ctx.fillStyle = '#E8EEFB';
+      ctx.font = '12.5px "Segoe UI", Arial, sans-serif';
+      ctx.fillText('estimated_people: — (chưa có trong file M4)', cx + 12, cy + 54);
+      ctx.fillText('timestamp: ' + M4Parser.formatTimestamp(t.timestamp, true) + ' · frame #' + t.frame_id, cx + 12, cy + 75);
+      ctx.fillStyle = '#CBD5E1';
+      ctx.fillText('Lý do: ' + t.reason, cx + 12, cy + 95);
+    });
+
+    // Right: Trend chart
+    roundRect(682, 218, 570, 296, 14, '#172242', '#334155', 1.5);
+    ctx.fillStyle = '#E8EEFB';
+    ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('BIỂU ĐỒ XU HƯỚNG THEO GIÂY (' + sc.id + ' · 0s → ' + sc.maxTimestamp + 's)', 700, 246);
+
+    var gx = 730, gy = 268, gw = 498, gh = 190;
+    for (var v = 0; v <= 4; v++) {
+      var y = gy + gh - (v / 4) * gh;
+      ctx.strokeStyle = '#2C3A63';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(gx, y); ctx.lineTo(gx + gw, y); ctx.stroke();
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '12px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(String(v), gx - 18, y + 4);
+    }
+    var tl = sc.timeline;
+    var span = Math.max(1, sc.maxTimestamp);
+    function drawLine(key, color, dashed) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.6;
+      if (dashed) ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      tl.forEach(function (pt, idx) {
+        var x = gx + (pt.timestamp / span) * gw;
+        var y = gy + gh - (pt[key] / 4) * gh;
+        if (idx === 0) ctx.moveTo(x, y);
+        else {
+          var py = gy + gh - (tl[idx - 1][key] / 4) * gh;
+          ctx.lineTo(x, py);
+          ctx.lineTo(x, y);
+        }
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawLine('EMPTY', '#4ADE80', true);
+    drawLine('NEEDS_CHECK', '#FBBF24', false);
+    drawLine('OCCUPIED', '#F87171', false);
+
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = '12.5px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('Đỏ: OCCUPIED  ·  Cam: NEEDS_CHECK  ·  Nét đứt xanh: EMPTY  ·  ' + sc.transitions.length + ' lần chuyển trạng thái', 700, 492);
+
+    // Bottom info / resilience bar
+    roundRect(28, 530, 1224, 146, 14, showCheckBox ? '#12301F' : '#172242', showCheckBox ? '#4ADE80' : '#334155', 1.8);
+    ctx.fillStyle = showCheckBox ? '#4ADE80' : '#93C5FD';
+    ctx.font = 'bold 15px "Segoe UI", Arial, sans-serif';
+    ctx.fillText(subtitle, 48, 564);
+    ctx.fillStyle = '#E8EEFB';
+    ctx.font = '14px "Segoe UI", Arial, sans-serif';
+    if (showCheckBox) {
+      ctx.fillText('• Kiểm tra file rỗng (demo/test_empty.csv): hiển thị cảnh báo rõ nguyên nhân, ứng dụng không dừng.', 48, 596);
+      ctx.fillText('• Chế độ DỮ LIỆU MẪU (FIXTURE) tách biệt hoàn toàn, không trộn dữ liệu giả vào kết quả video thử nghiệm M4.', 48, 624);
+      ctx.fillText('• Đối chiếu tự động 9/9 clip S01–S09: khớp 1.648/1.648 dòng và 59/59 mốc chuyển trạng thái của state_history.csv.', 48, 652);
+    } else {
+      ctx.fillText('• Số liệu trên Dashboard khớp 100% file nguồn M4 data/state_history.csv (' + sc.rowCount + ' dòng, ' + sc.transitions.length + ' lần chuyển trạng thái).', 48, 598);
+      ctx.fillText('• Mở trực tiếp index.html trên máy trình diễn không cần cài đặt hay chạy server (hỗ trợ cả file:// lẫn HTTP).', 48, 628);
+      ctx.fillText('• Tương thích tốt màn hình máy chiếu 1366×768–1920×1080 và màn hình nhỏ 768px / 375px.', 48, 656);
+    }
+  }
+
+  function renderStep4(tLocal, tGlobal) {
+    drawHeader(4, 'Dashboard M5 hiển thị thật (S03 → S06) & kiểm chứng an toàn', tGlobal);
+    if (tLocal < 7.5) {
+      drawDashboardSnapshot(scS03, 'BƯỚC 4A · DASHBOARD M5 — CLIP S03 (ĐỦ CẢ 3 TRẠNG THÁI EMPTY / OCCUPIED / NEEDS_CHECK)', false);
+    } else if (tLocal < 13.5) {
+      drawDashboardSnapshot(scS06, 'BƯỚC 4B · DASHBOARD M5 — CLIP S06 (BÀN BỊ KHUẤT → GIỮ T1 Ở NEEDS_CHECK, KHÔNG ÉP SAI)', false);
+    } else {
+      drawDashboardSnapshot(scS03, 'BƯỚC 4C · KIỂM CHỨNG NGHIỆM THU: CHỊU LỖI FILE RỖNG + PHÂN BIỆT RÕ DỮ LIỆU MẪU VS VIDEO MẪU', true);
+    }
+  }
+
+  function drawAt(tGlobal) {
+    var t = Math.max(0, Math.min(TOTAL_SEC, tGlobal));
+    if (t < 8) renderStep1(t, t);
+    else if (t < 22) renderStep2(t - 8, t);
+    else if (t < 34) renderStep3(t - 22, t);
+    else renderStep4(t - 34, t);
+  }
+
+  var rafId = null;
+  var startPerf = 0;
+  var playing = false;
+
+  function stopAnim() {
+    playing = false;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+  }
+
+  function playFrom(offsetSec, onDone) {
+    stopAnim();
+    playing = true;
+    startPerf = performance.now() - offsetSec * 1000;
+    function tick(now) {
+      var elapsed = (now - startPerf) / 1000;
+      drawAt(elapsed);
+      if (elapsed < TOTAL_SEC && playing) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        playing = false;
+        drawAt(TOTAL_SEC);
+        if (onDone) onDone();
+      }
+    }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  // Expose helper for automated Chrome recording
+  window.__recordDemoWebm = function (durationSec) {
+    return new Promise(function (resolve, reject) {
+      var dur = durationSec || TOTAL_SEC;
+      var scale = TOTAL_SEC / dur;
+      var stream = cv.captureStream(24);
+      var mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+        ? 'video/webm;codecs=vp9'
+        : 'video/webm;codecs=vp8';
+      var rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 1800000 });
+      var chunks = [];
+      rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onerror = function (e) { reject(e.error || new Error('MediaRecorder error')); };
+      rec.onstop = function () {
+        var blob = new Blob(chunks, { type: 'video/webm' });
+        var reader = new FileReader();
+        reader.onloadend = function () { resolve({ size: blob.size, mime: mime, dataUrl: reader.result }); };
+        reader.readAsDataURL(blob);
+      };
+      rec.start(250);
+      var t0 = performance.now();
+      function step(now) {
+        var realElapsed = (now - t0) / 1000;
+        drawAt(Math.min(TOTAL_SEC, realElapsed * scale));
+        if (realElapsed < dur) requestAnimationFrame(step);
+        else {
+          drawAt(TOTAL_SEC);
+          setTimeout(function () { rec.stop(); }, 200);
+        }
+      }
+      requestAnimationFrame(step);
+    });
+  };
+
+  document.getElementById('playBtn').addEventListener('click', function () {
+    statusEl.textContent = 'Đang phát quy trình demo 4 bước (52 giây)...';
+    playFrom(0, function () { statusEl.textContent = 'Hoàn tất phát 4 bước demo.'; });
+  });
+  document.getElementById('step1').addEventListener('click', function () { stopAnim(); drawAt(2); });
+  document.getElementById('step2').addEventListener('click', function () { stopAnim(); drawAt(15); });
+  document.getElementById('step3').addEventListener('click', function () { stopAnim(); drawAt(31); });
+  document.getElementById('step4').addEventListener('click', function () { stopAnim(); drawAt(38); });
+
+  document.getElementById('recBtn').addEventListener('click', function () {
+    var btn = document.getElementById('recBtn');
+    btn.disabled = true;
+    statusEl.textContent = 'Đang ghi video dự phòng 1280×720 (.webm, 52 giây)... vui lòng giữ tab mở.';
+    window.__recordDemoWebm(TOTAL_SEC).then(function (res) {
+      var a = document.createElement('a');
+      a.href = res.dataUrl;
+      a.download = 'tablevision_demo_backup.webm';
+      a.click();
+      statusEl.textContent = 'Đã xuất xong video dự phòng tablevision_demo_backup.webm (' + Math.round(res.size / 1024) + ' KB).';
+      btn.disabled = false;
+    }).catch(function (err) {
+      statusEl.textContent = 'Không thể ghi video: ' + err.message;
+      btn.disabled = false;
+    });
+  });
+
+  var params = new URLSearchParams(location.search);
+  var initT = Number(params.get('t') || '0');
+  if (!isFinite(initT)) initT = 0;
+  window.__drawDemoAt = drawAt;
+  window.__demoCanvas = cv;
+  function boot() { drawAt(initT); }
+  bgImg.onload = boot;
+  if (bgImg.complete) boot();
+})();
+</script>
+</body>
+</html>
